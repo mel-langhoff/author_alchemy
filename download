@@ -1,0 +1,132 @@
+import re, tempfile
+from pathlib import Path
+import fitz
+from PySide6.QtGui import QTextCursor, QTextCharFormat, QFont
+from PySide6.QtCore import QSizeF
+from PySide6.QtPrintSupport import QPrinter
+from PySide6.QtGui import QPageSize,QPageLayout
+from PySide6.QtCore import QMarginsF
+from docx import Document
+from docx.shared import Inches,Pt
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+
+heading=re.compile(r'^\s*chapter\s+(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten)\b',re.I)
+
+def blocks(doc):
+    b=doc.begin()
+    while b.isValid():
+        yield b
+        b=b.next()
+
+def import_word(path):
+    from PySide6.QtGui import QTextDocument
+    d=Document(path)
+    out=QTextDocument()
+    c=QTextCursor(out)
+    for i,p in enumerate(d.paragraphs):
+        if i: c.insertBlock()
+        if p.alignment is not None:
+            from PySide6.QtCore import Qt
+            f=c.blockFormat()
+            f.setAlignment([Qt.AlignLeft,Qt.AlignHCenter,Qt.AlignRight,Qt.AlignJustify][min(int(p.alignment),3)])
+            c.setBlockFormat(f)
+        for r in p.runs:
+            f=QTextCharFormat()
+            if r.bold: f.setFontWeight(QFont.Bold)
+            if r.italic: f.setFontItalic(True)
+            if r.underline: f.setFontUnderline(True)
+            if r.font.name: f.setFontFamilies([r.font.name])
+            if r.font.size: f.setFontPointSize(r.font.size.pt)
+            c.insertText(r.text,f)
+    return out.toHtml()
+
+def apply_changes(editor,changes):
+    text=editor.toPlainText()
+    # Qt cursor positions count UTF-16 code units.
+    offsets=[0]
+    for ch in text: offsets.append(offsets[-1]+1+(ord(ch)>65535))
+    c=editor.textCursor()
+    c.beginEditBlock()
+    for start,end,new in sorted(changes,reverse=True):
+        c.setPosition(offsets[start])
+        c.setPosition(offsets[start]+1,QTextCursor.KeepAnchor)
+        style=c.charFormat()
+        c.setPosition(offsets[start])
+        c.setPosition(offsets[end],QTextCursor.KeepAnchor)
+        c.insertText(new,style)
+    c.endEditBlock()
+
+def field(p,code):
+    node=OxmlElement('w:fldSimple')
+    node.set(qn('w:instr'),code)
+    p._p.append(node)
+
+def configure(doc,s):
+    sec=doc.sections[0]
+    for attr,key in [('page_width','width'),('page_height','height'),('left_margin','inside'),('right_margin','outside'),('top_margin','top'),('bottom_margin','bottom'),('gutter','gutter')]:
+        setattr(sec,attr, Inches(s[key]))
+    doc.settings.element.append(OxmlElement('w:mirrorMargins'))
+    if s['numbers']:
+        p=sec.footer.paragraphs[0]
+        p.alignment=1
+        field(p,'PAGE')
+    if s['toc']:
+        doc.add_heading('Contents',0)
+        field(doc.add_paragraph(),r'TOC \o "1-1" \h')
+        doc.add_page_break()
+        update=OxmlElement('w:updateFields')
+        update.set(qn('w:val'),'true')
+        doc.settings.element.append(update)
+
+def pdf_bytes(source,s):
+    w,h,inside,outside,top,bottom,gutter=[72*s[k] for k in ('width','height','inside','outside','top','bottom','gutter')]
+    width=w-inside-outside-gutter
+    height=h-top-bottom
+    doc=source.clone()
+    doc.setDocumentMargin(0)
+    # Paginate the body once. Compose margins and contents on separate sheets.
+    from PySide6.QtGui import QPainter,QPageSize,QPdfWriter
+    from PySide6.QtCore import QRectF
+    with tempfile.TemporaryDirectory() as folder:
+        path=str(Path(folder)/'body.pdf')
+        writer=QPdfWriter(path)
+        writer.setResolution(96)
+        writer.setPageSize(QPageSize(QSizeF(width,height),QPageSize.Point))
+        writer.setPageMargins(QMarginsF(0,0,0,0))
+        size=QSizeF(writer.width(),writer.height())
+        doc.setPageSize(size)
+        index=[(b.text().strip(),int(doc.documentLayout().blockBoundingRect(b).top()//size.height())) for b in blocks(doc) if heading.match(b.text())]
+        painter=QPainter(writer)
+        for n in range(doc.pageCount()):
+            if n: writer.newPage()
+            painter.save()
+            painter.translate(0,-n*size.height())
+            doc.drawContents(painter,QRectF(0,n*size.height(),size.width(),size.height()))
+            painter.restore()
+        painter.end()
+        del writer
+        body=fitz.open(stream=Path(path).read_bytes(),filetype='pdf')
+    result=fitz.open()
+    rows=max(1,int((height-44)//19))
+    front=((len(index)+rows-1)//rows if s['toc'] else 0)
+    def sheet(i):
+        page=result.new_page(width=w,height=h)
+        x=outside if i%2 else inside+gutter
+        if s['numbers']:
+            page.insert_textbox((0,h-bottom*.75,w,h),str(i+1),fontsize=10,align=1)
+        return page,x
+    for i in range(front):
+        page,x=sheet(i)
+        page.insert_text((x,top+20),'Contents',fontname='tiro',fontsize=19)
+        for j,(name,n) in enumerate(index[i*rows:(i+1)*rows]):
+            while fitz.get_text_length(name,fontsize=10)>width-38: name=name[:-1]
+            y=top+43+j*19
+            page.insert_text((x,y),name,fontsize=10)
+            page.insert_text((x+width-30,y),str(n+front+1),fontsize=10)
+    for i in range(len(body)):
+        page,x=sheet(i+front)
+        if body[i].get_contents():
+            page.show_pdf_page(fitz.Rect(x,top,x+width,top+height),body,i)
+    if index: result.set_toc([[1,name,n+front+1] for name,n in index])
+    return result.tobytes(garbage=4,deflate=True)

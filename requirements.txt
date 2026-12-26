@@ -1,4 +1,6 @@
-PySide6
+PySide6-Essentials
 python-docx
-PyMuPDF
+PyMuPDF>=1.24.3
 pytest
+pyspellchecker
+lxml
