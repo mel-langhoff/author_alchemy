@@ -1,3 +1,5 @@
+Author Alchemy 2.1.2: Norbert application icon and Create-Shortcut.ps1 for Windows desktop integration.
+
 Read READ_ALOUD.md for the 2.1.1 offline narration feature.
 Read OFFLINE.md first for 1.8. Start.cmd no longer downloads packages.
 See NORBERT.md for the rebuilt sidebar, memory and optional local chat.

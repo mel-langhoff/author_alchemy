@@ -1,8 +1,8 @@
-"""Author Alchemy 2.1.1 alpha — a Windows-first, offline editor prototype."""
+"""Author Alchemy 2.1.2 alpha — a Windows-first, offline editor prototype."""
 import sys
 from pathlib import Path
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QFont, QTextCursor, QTextCharFormat, QTextDocument, QPageLayout, QPageSize
+from PySide6.QtGui import QIcon, QAction, QFont, QTextCursor, QTextCharFormat, QTextDocument, QPageLayout, QPageSize
 from PySide6.QtCore import QMarginsF
 from PySide6.QtWidgets import (QApplication, QMainWindow, QTextEdit, QWidget, QHBoxLayout,
     QVBoxLayout, QLabel, QListWidget, QFileDialog, QMessageBox, QFontComboBox,
@@ -29,6 +29,7 @@ from .workshop import Workshop
 class Studio(Workshop,Extras,Tools,QMainWindow):
     def __init__(self):
         super().__init__()
+        self.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "assets" / "app_icon.ico")))
         self.path = None
         self.settings = DEFAULT.copy()
         self.setWindowTitle("Author Alchemy — Untitled")
@@ -346,7 +347,18 @@ class Studio(Workshop,Extras,Tools,QMainWindow):
             event.ignore()
 
 def main():
+    # Set the Windows shell identity before Qt creates any windows.
+    if sys.platform == "win32":
+        import ctypes
+        set_id = ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID
+        set_id.argtypes = [ctypes.c_wchar_p]
+        set_id.restype = ctypes.c_long
+        result = set_id("AuthorAlchemy.Desktop.Norbert")
+        if result < 0:
+            import warnings
+            warnings.warn(f"Could not set Windows taskbar identity: {result}")
     app = QApplication(sys.argv)
+    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "assets" / "app_icon.ico")))
     app.setStyleSheet(THEME)
     window = Studio()
     window.show()
