@@ -1,0 +1,7 @@
+# Norbert 2.0.1 Alpha
+Select the local model in AI > Model. Refresh and GGUF import are also in the AI menu. Norbert’s sidebar retains the Local chat and Suggest tools only switches.
+Use Ctrl+K and Separate dialogue. The command “Put dialogue on separate lines” also works with Local chat off. Choose the whole manuscript, selected paragraphs (including partially selected ones), or one chapter. Select a row to compare. Check individual paragraphs or Select all. Confirm Apply checked. Ctrl+Z reverses the batch. A pre-edit recovery copy uses one of three rotating slots.
+
+The first mode splits before paired straight or curly double quotes. The second also separates text following quotes, including speech tags. Only horizontal whitespace becomes paragraph breaks. Review inline quotations and quoted titles carefully. Speaker identity is not inferred. Unmatched pairs, tables and lists are skipped. Single-quoted dialogue and multi-paragraph quotation conventions are unsupported.
+
+With local Ollama enabled, select Suggest tools only for a constrained plan. Only the typed instruction and fixed routing rules are sent in this mode. Up to four validated choices can appear. Open one at a time. Other tools retain their own normal dialogs. Backup and word-integrity checks here apply to Separate dialogue. Regular Local chat remains advisory and includes recent history and memory per OFFLINE.md. No model or Ollama installer included.

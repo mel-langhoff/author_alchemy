@@ -37,7 +37,7 @@ def read_manuscript(path):
         from docx import Document
         return "\n".join(p.text for p in Document(str(path)).paragraphs)
     if path.suffix.lower() == ".pdf":
-        import fitz
+        import pymupdf as fitz
         with fitz.open(path) as document:
             return "\n\n".join(page.get_text(sort=True).rstrip() for page in document)
     raise ValueError("Unsupported import format")

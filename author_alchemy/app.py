@@ -1,4 +1,4 @@
-"""Author Alchemy 0.1 — a Windows-first, offline editor prototype."""
+"""Author Alchemy 2.1.1 alpha — a Windows-first, offline editor prototype."""
 import sys
 from pathlib import Path
 from PySide6.QtCore import Qt
@@ -21,11 +21,16 @@ QTextEdit { background: #f5e8cb; color: #231c12; border: 1px solid #b49b65; sele
 QLabel#brand { color: #d4af37; font-size: 22px; font-weight: bold; }
 """
 
-class Studio(QMainWindow):
+from .tools import Tools, DEFAULT
+from .publishing import *
+
+from .extras import Extras
+from .workshop import Workshop
+class Studio(Workshop,Extras,Tools,QMainWindow):
     def __init__(self):
         super().__init__()
         self.path = None
-        self.settings = {"margin": 1}
+        self.settings = DEFAULT.copy()
         self.setWindowTitle("Author Alchemy — Untitled")
         self.resize(1200, 800)
         self.editor = QTextEdit()
@@ -61,11 +66,21 @@ class Studio(QMainWindow):
         edit = self.menuBar().addMenu("Edit")
         self.action(edit, "Undo", self.editor.undo, "Ctrl+Z")
         self.action(edit, "Redo", self.editor.redo, "Ctrl+Y")
-        self.action(edit, "Bulk edit preview", self.bulk)
+        self.action(edit, "Bulk edit preview", self.review)
+        view=self.menuBar().addMenu("View")
+        self.action(view,"Reading view",self.reading,"F11")
         layout_menu = self.menuBar().addMenu("Layout")
-        self.action(layout_menu, "Page margins (all sides)", self.set_margin)
+        self.action(layout_menu, "Page size and margins…", self.layout_options)
+        self.action(layout_menu,"Print preview",self.preview,"Ctrl+P")
+        self.action(edit,"Find",lambda:self.search(False),"Ctrl+F")
+        self.action(edit,"Find and replace",lambda:self.search(True),"Ctrl+H")
+        self.action(edit,"Check spelling",lambda:self.review("Spelling"),"F7")
+        self.action(edit,"Check grammar",lambda:self.review("Grammar checks"),"Shift+F7")
         toolbar = QToolBar("Formatting")
         self.addToolBar(toolbar)
+        self.action(toolbar,"Ask Norbert",lambda: self.norbert.setVisible(not self.norbert.isVisible()))
+        self.action(toolbar,"Read",self.reading)
+        self.action(toolbar,"Margins",self.layout_options)
         fonts = QFontComboBox()
         fonts.setCurrentFont(QFont("Georgia"))
         fonts.currentFontChanged.connect(self.editor.setCurrentFont)
@@ -84,6 +99,19 @@ class Studio(QMainWindow):
                              ("Right", Qt.AlignmentFlag.AlignRight),
                              ("Justify", Qt.AlignmentFlag.AlignJustify)]:
             self.action(toolbar, label, lambda a=align: self.editor.setAlignment(a))
+        self.init_extras()
+        from .norbert import NorbertDock
+        self.norbert = NorbertDock(self)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.norbert)
+        self.norbert.show()
+        self.action(edit,"Ask Norbert",lambda: self.norbert.setVisible(not self.norbert.isVisible()),"Ctrl+K")
+        from .read_aloud import ReadAloud
+        self.listener=ReadAloud(self)
+        self.action(view,"Read aloud…",self.listener.open_player,"Ctrl+Alt+R")
+        self.setup_workshop(file,view,side)
+        self.action(file,"Draft history and recovery",self.recover)
+        self.action(view,"Cover preview",self.cover_dialog)
+        self.action(toolbar,"Cover",self.cover_dialog)
         self.refresh()
 
     def action(self, parent, label, callback, shortcut=None):
@@ -96,28 +124,26 @@ class Studio(QMainWindow):
     def refresh(self):
         text = self.editor.toPlainText()
         self.chapter_list.clear()
-        self.chapter_list.addItems(chapters(text))
+        self.locations=[b.position() for b in blocks(self.editor.document()) if heading.match(b.text())]
+        self.chapter_list.addItems([self.editor.document().findBlock(pos).text() for pos in self.locations])
         self.statusBar().showMessage(f"{len(text.split()):,} words · {len(text):,} characters")
 
     def jump_chapter(self, item):
-        for block_line in self.editor.toPlainText().splitlines():
-            if block_line.strip() == item.text():
-                cursor = self.editor.document().find(block_line)
-                if not cursor.isNull():
-                    self.editor.setTextCursor(cursor)
-                    self.editor.setFocus()
-                break
+        c=self.editor.textCursor()
+        c.setPosition(self.locations[self.chapter_list.row(item)])
+        self.editor.setTextCursor(c)
+        self.editor.setFocus()
 
     def insert_chapter(self):
         cursor = self.editor.textCursor()
         cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
         cursor.insertBlock()
-        cursor.insertText(f"Chapter {len(chapters(self.editor.toPlainText())) + 1}")
+        cursor.insertText(f"Chapter {len(self.locations) + 1}")
         cursor.insertBlock()
         self.editor.setTextCursor(cursor)
 
     def safe_to_replace(self):
-        if not self.editor.document().isModified():
+        if not self.editor.document().isModified() and not self.extra_dirty:
             return True
         result = QMessageBox.question(self, "Unsaved work", "Save changes before continuing?",
             QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel)
@@ -127,9 +153,11 @@ class Studio(QMainWindow):
 
     def new(self):
         if self.safe_to_replace():
+            self.clear_draft()
+            self.reset_session()
             self.editor.clear()
             self.path = None
-            self.settings = {"margin": 1}
+            self.settings = DEFAULT.copy()
             self.editor.document().setModified(False)
             self.setWindowTitle("Author Alchemy — Untitled")
 
@@ -142,19 +170,29 @@ class Studio(QMainWindow):
         try:
             if Path(path).suffix.lower() == ".alchemy":
                 data = load_project(path)
+                self.clear_draft()
+                self.reset_session(data["settings"].get("cover"),data["settings"].get("history_id"),data["settings"].get("unit","in"))
                 self.editor.setHtml(data["html"])
-                self.settings = data.get("settings", {"margin": 1})
+                self.book=data["settings"].get("book",{})
+                self.norbert.sync()
+                self.settings = dict(DEFAULT,mirror=True) | {k:v for k,v in data.get("settings", {}).items() if k in DEFAULT}
                 self.path = path
                 self.editor.document().setModified(False)
             else:
                 text = read_manuscript(path)
                 if not text.strip() and Path(path).suffix.lower() == ".pdf":
                     raise ValueError("No selectable text found. Scanned PDFs require future OCR support.")
-                self.editor.setPlainText(text)
-                self.settings = {"margin": 1}
+                if path.lower().endswith(".docx"):
+                    self.editor.setHtml(import_word(path))
+                else:
+                    self.editor.setPlainText(text)
+                self.clear_draft()
+                self.reset_session()
+                self.settings = DEFAULT.copy()
                 self.path = None
+                self.extra_dirty=True
                 self.editor.document().setModified(True)
-                QMessageBox.information(self, "Imported copy", "Imported as plain text. Original document is unchanged; complex formatting, tables and images are not retained.")
+                QMessageBox.information(self, "Imported copy", "Body text imported. DOCX supports basic direct styling. Original document is unchanged; complex formatting, tables and images are not retained.")
             self.setWindowTitle(f"Author Alchemy — {Path(path).name}")
         except Exception as error:
             QMessageBox.critical(self, "Import failed", str(error))
@@ -168,7 +206,15 @@ class Studio(QMainWindow):
         if not path.lower().endswith(".alchemy"):
             path += ".alchemy"
         try:
-            save_project(path, self.editor.toHtml(), self.settings)
+            save_project(path, self.editor.toHtml(), self.payload())
+            self.clear_draft()
+            self.extra_dirty=False
+            self.indicator.setText("Project saved · autosave on")
+            if getattr(self,"recovered_from",None):
+                try:
+                    (self.folder/(self.recovered_from.stem.split('-v')[0]+'.pending')).unlink(missing_ok=True)
+                except OSError: pass
+                self.recovered_from=None
             self.path = path
             self.editor.document().setModified(False)
             self.setWindowTitle(f"Author Alchemy — {Path(path).name}")
@@ -212,14 +258,6 @@ class Studio(QMainWindow):
                 cursor.insertText(after.toPlainText())
                 cursor.endEditBlock()
 
-    def set_margin(self):
-        margin, accepted = QInputDialog.getDouble(self, "Page margins", "Margin on all sides (inches):",
-            float(self.settings["margin"]), 0.25, 2.5, 2)
-        if accepted:
-            self.settings["margin"] = margin
-            self.editor.document().setModified(True)
-            self.statusBar().showMessage(f"Export margins set to {margin:.2f} inches.")
-
     def export_docx(self):
         from docx import Document
         from docx.shared import Pt, Inches
@@ -231,11 +269,16 @@ class Studio(QMainWindow):
             path += ".docx"
         try:
             doc = Document()
-            for section in doc.sections:
-                section.top_margin = section.bottom_margin = section.left_margin = section.right_margin = Inches(self.settings["margin"])
+            configure(doc,self.settings | self.book)
             block = self.editor.document().begin()
             while block.isValid():
-                para = doc.add_paragraph()
+                para = doc.add_paragraph(style="Heading 1" if heading.match(block.text()) else "Normal")
+                fmt_block=block.blockFormat()
+                para.paragraph_format.first_line_indent=Pt(fmt_block.textIndent()*.75)
+                if fmt_block.lineHeightType()==1:para.paragraph_format.line_spacing=fmt_block.lineHeight()/100
+                if fmt_block.pageBreakPolicy().value:para.paragraph_format.page_break_before=True
+                if block.textList():
+                    para.style="List Number" if block.textList().format().style().value==-4 else "List Bullet"
                 alignment = block.blockFormat().alignment()
                 if alignment & Qt.AlignmentFlag.AlignHCenter:
                     para.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -248,6 +291,14 @@ class Studio(QMainWindow):
                     fragment = iterator.fragment()
                     if fragment.isValid():
                         fmt = fragment.charFormat()
+                        if fmt.isImageFormat():
+                            from io import BytesIO
+                            import base64
+                            pic=fmt.toImageFormat()
+                            if not pic.name().startswith("data:image/"):raise ValueError("Reinsert images via Insert > Image.")
+                            para.add_run().add_picture(BytesIO(base64.b64decode(pic.name().split(",",1)[1])),width=Inches(pic.width()/96))
+                            iterator+=1
+                            continue
                         run = para.add_run(fragment.text())
                         run.bold = fmt.fontWeight() >= QFont.Weight.Bold
                         run.italic = fmt.fontItalic()
@@ -259,8 +310,11 @@ class Studio(QMainWindow):
                             run.font.size = Pt(fmt.fontPointSize())
                     iterator += 1
                 block = block.next()
-            doc.save(path)
-            QMessageBox.information(self, "Exported", "Basic DOCX copy exported. Review the result before publication.")
+            from io import BytesIO
+            buf=BytesIO()
+            doc.save(buf)
+            with open(path,"xb") as dest: dest.write(buf.getvalue())
+            QMessageBox.information(self, "Exported", "Basic DOCX copy exported. In Word, press Ctrl+A then F9 to update fields.")
         except Exception as error:
             QMessageBox.critical(self, "Export failed", str(error))
 
@@ -270,21 +324,23 @@ class Studio(QMainWindow):
             return
         if not path.lower().endswith(".pdf"):
             path += ".pdf"
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
-        printer.setOutputFileName(path)
-        m = self.settings["margin"]
-        printer.setPageLayout(QPageLayout(QPageSize(QPageSize.PageSizeId.Letter), QPageLayout.Orientation.Portrait,
-                                         QMarginsF(m,m,m,m), QPageLayout.Unit.Inch))
-        document = self.editor.document().clone()
-        document.print_(printer)
-        if Path(path).is_file() and Path(path).stat().st_size:
-            QMessageBox.information(self, "Exported", "Draft PDF exported. Review pagination before publication.")
-        else:
-            QMessageBox.critical(self, "Export failed", "No PDF was created.")
+        try:
+            data=pdf_bytes(self.editor.document(),self.settings | self.book)
+            with fitz.open(stream=data,filetype='pdf') as check:
+                if check.metadata.get('subject')=='Author Alchemy text recovery':
+                    if QMessageBox.question(self,'PDF text recovery','Some pages needed simplified fonts. Check the exported proof for spacing and emphasis. Save this copy?')!=QMessageBox.Yes:return
+            with open(path,'xb') as dest: dest.write(data)
+            QMessageBox.information(self,'Exported','PDF copy saved.')
+        except Exception as exc:
+            QMessageBox.warning(self,'Export failed',str(exc))
 
     def closeEvent(self, event):
         if self.safe_to_replace():
+            self.listener.reset()
+            self.norbert.cancel()
+            self.norbert.runtime.stop()
+            self.clock.stop()
+            self.clear_draft()
             event.accept()
         else:
             event.ignore()
@@ -294,4 +350,6 @@ def main():
     app.setStyleSheet(THEME)
     window = Studio()
     window.show()
+    from PySide6.QtCore import QTimer
+    QTimer.singleShot(100,lambda:window.recover(True))
     sys.exit(app.exec())

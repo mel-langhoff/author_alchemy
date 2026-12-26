@@ -1,0 +1,11 @@
+# Norbert 1.8 · local chat
+
+Keep the existing Python environment. Start.cmd never downloads packages. On a clean machine supply matching Windows Python wheels for requirements.txt and dependencies under wheels/ before running Start.cmd. Python, packages, Ollama and model weights are separate prerequisites.
+
+1. Use an existing Ollama installation with local-only mode support, or put a trusted Windows Ollama CLI distribution in runtime/ (runtime/ollama.exe and all accompanying libraries). This folder is beside Start.cmd. The portable copy takes priority.
+2. Open Ask Norbert with Ctrl+K. Enable Local chat. Norbert starts a separate process on a private 127.0.0.1 port with OLLAMA_NO_CLOUD=1. No model pull, account, API key or online fallback. If the server cannot start, turn off Local chat to keep using rule-based commands.
+3. Open AI > Model and pick a discovered local GGUF model. Qwen3 8B is the preferred default when present. If none is installed, use AI > Import local GGUF after startup and select a compatible local instruction-tuned model with an embedded chat template. Import uses ollama create with a local file and a unique name. Allow room for a copy in the Ollama model store. Use AI > Refresh local models if needed. Model files can be transferred by USB.
+4. Type a question. For editing advice, select up to 4,500 characters in the manuscript and check Include selected text once. Example: “Which line makes this scene confusing? Quote it and suggest one fix.” Model responses are advice only. Disable Local chat to use normal tool commands. Stop cancels a reply. Closing the app stops its managed server.
+5. The request includes the question, personality, up to 1,500 characters of project memory and four recent messages capped at 450 characters apiece. The local model has a 4096-token context. Very long inputs may be truncated. Conversations are stored in project and draft files. Memory can clear the active conversation, not historical backups.
+
+The app does not configure a system firewall or control other instances of Ollama. For strict isolation disconnect networking or block outbound access for the runtime. Use a trusted local-only runtime and model. Live Ollama, GGUF import, GPU performance and Windows startup still require verification. Tests use a simulated local server.
